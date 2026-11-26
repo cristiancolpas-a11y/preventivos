@@ -155,26 +155,32 @@ export async function deletePlaca(id: string): Promise<void> {
   if (error) throw error;
 }
 
-// --- Submissions & PDF/Email ---
+// --- Submissions & Parallel Uploads ---
 export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmission): Promise<RoutineSubmission> {
   try {
-    let kmFotoUrl = submission.odometerPhotoUrl;
-    if (kmFotoUrl && kmFotoUrl.startsWith('data:')) {
-      kmFotoUrl = await uploadBase64ToSupabaseStorage(kmFotoUrl, `odometer_${submission.placa}`);
-    }
-
+    // 1. Upload odometer photo, per-item photos, and signature IN PARALLEL using Promise.all
     const updatedResponses = { ...submission.responses };
-    for (const itemId of Object.keys(updatedResponses)) {
-      const resp = updatedResponses[itemId];
-      if (resp.itemPhotoUrl && resp.itemPhotoUrl.startsWith('data:')) {
-        resp.itemPhotoUrl = await uploadBase64ToSupabaseStorage(resp.itemPhotoUrl, `item_${itemId}`);
-      }
-    }
+    const itemIds = Object.keys(updatedResponses);
 
-    let firmaUrl = submission.signatureUrl;
-    if (firmaUrl && firmaUrl.startsWith('data:')) {
-      firmaUrl = await uploadBase64ToSupabaseStorage(firmaUrl, `signature_${submission.placa}`);
-    }
+    const [kmFotoUrl, firmaUrl, ...itemPhotoResults] = await Promise.all([
+      submission.odometerPhotoUrl ? uploadBase64ToSupabaseStorage(submission.odometerPhotoUrl, `odometer_${submission.placa}`) : Promise.resolve(''),
+      submission.signatureUrl ? uploadBase64ToSupabaseStorage(submission.signatureUrl, `signature_${submission.placa}`) : Promise.resolve(''),
+      ...itemIds.map(async (itemId) => {
+        const resp = updatedResponses[itemId];
+        if (resp.itemPhotoUrl && resp.itemPhotoUrl.startsWith('data:')) {
+          const uploadedUrl = await uploadBase64ToSupabaseStorage(resp.itemPhotoUrl, `item_${itemId}`);
+          return { itemId, url: uploadedUrl };
+        }
+        return { itemId, url: resp.itemPhotoUrl || '' };
+      })
+    ]);
+
+    // Map per-item uploaded URLs back
+    itemPhotoResults.forEach(res => {
+      if (res && res.itemId) {
+        updatedResponses[res.itemId].itemPhotoUrl = res.url;
+      }
+    });
 
     const rowPayload = {
       rutina_num: submission.routineNum,
@@ -211,26 +217,24 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       correoEnviado: data?.correo_enviado || false
     };
 
-    try {
-      await supabase.functions.invoke('enviar-rutina', {
-        body: { 
-          record: savedRecord, 
-          recipients: [
-            'edgar.arrieta@ab-inbev.com',
-            'fernando.guzmanA-ext@ab-inbev.com',
-            'cristian.colpas@logisticos.co'
-          ] 
-        }
-      });
+    // 2. Non-blocking Edge Function email trigger (do not block user success response)
+    supabase.functions.invoke('enviar-rutina', {
+      body: { 
+        record: savedRecord, 
+        recipients: [
+          'edgar.arrieta@ab-inbev.com',
+          'fernando.guzmanA-ext@ab-inbev.com',
+          'cristian.colpas@logisticos.co'
+        ] 
+      }
+    }).then(async () => {
       await supabase
         .from('rutinas_preventivas')
         .update({ correo_enviado: true })
         .eq('id', data.id);
-      
-      savedRecord.correoEnviado = true;
-    } catch (edgeErr) {
-      console.warn('Edge function email trigger warning:', edgeErr);
-    }
+    }).catch(edgeErr => {
+      console.warn('Edge function email trigger background warning:', edgeErr);
+    });
 
     return savedRecord;
   } catch (err) {
@@ -281,6 +285,6 @@ export async function fetchRoutineSubmissionsFromSupabase(): Promise<RoutineSubm
     }));
   } catch (err) {
     const localKey = 'flota_gerenciaBQ_routine_submissions_v1';
-    return JSON.parse(localStorage.getItem(localKey) || '[]');
+    return JSON.parse(localStorage.getItem(localKey) || 'JSON parse error');
   }
 }

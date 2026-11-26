@@ -8,8 +8,8 @@ import {
   RoutineSubmission 
 } from '../types/rutinas';
 import { CD_LIST, FREQUENCIES, TALLERES_LIST } from '../data/rutinasData';
-import { fetchVehiclesFromSheet, VehicleInfo, fetchTalleres } from '../services/supabaseService';
-import { saveRoutineSubmissionToSupabase } from '../services/supabaseService';
+import { fetchVehiclesFromSheet, VehicleInfo, fetchTalleres, saveRoutineSubmissionToSupabase } from '../services/supabaseService';
+import { compressImage } from '../utils/imageCompressor';
 import { SignatureCanvas } from './SignatureCanvas';
 import { 
   CheckCircle2, 
@@ -20,8 +20,9 @@ import {
   ArrowLeft, 
   RefreshCw,
   Camera,
-  Image as ImageIcon,
-  Trash2
+  ImageIcon,
+  Trash2,
+  Check
 } from 'lucide-react';
 
 interface RoutineFormProps {
@@ -44,6 +45,9 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
   const [tallerCustom, setTallerCustom] = useState<string>('');
   const [kilometraje, setKilometraje] = useState<number | ''>('');
   const [odometerPhotoUrl, setOdometerPhotoUrl] = useState<string>('');
+  const [isCompressingOdometer, setIsCompressingOdometer] = useState<boolean>(false);
+  const [compressingItemIds, setCompressingItemIds] = useState<Record<string, boolean>>({});
+  
   const [notasGenerales, setNotasGenerales] = useState<string>('');
   const [inspectorName, setInspectorName] = useState<string>('');
 
@@ -59,6 +63,7 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
 
   // UI status
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [successResult, setSuccessResult] = useState<RoutineSubmission | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Load fleet vehicles and talleres on mount
@@ -128,29 +133,55 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
     }));
   };
 
-  const handleItemPhotoUpload = (itemId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleItemPhotoUpload = async (itemId: string, e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    
+    setCompressingItemIds(prev => ({ ...prev, [itemId]: true }));
+
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      setResponses(prev => ({
-        ...prev,
-        [itemId]: {
-          ...prev[itemId],
-          itemPhotoUrl: dataUrl
-        }
-      }));
+    reader.onload = async (event) => {
+      const rawDataUrl = event.target?.result as string;
+      try {
+        const compressed = await compressImage(rawDataUrl, 1280, 0.65);
+        setResponses(prev => ({
+          ...prev,
+          [itemId]: {
+            ...prev[itemId],
+            itemPhotoUrl: compressed
+          }
+        }));
+      } catch (err) {
+        setResponses(prev => ({
+          ...prev,
+          [itemId]: {
+            ...prev[itemId],
+            itemPhotoUrl: rawDataUrl
+          }
+        }));
+      } finally {
+        setCompressingItemIds(prev => ({ ...prev, [itemId]: false }));
+      }
     };
     reader.readAsDataURL(file);
   };
 
-  const handleOdometerPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleOdometerPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    setIsCompressingOdometer(true);
     const reader = new FileReader();
-    reader.onload = (event) => {
-      setOdometerPhotoUrl(event.target?.result as string);
+    reader.onload = async (event) => {
+      const rawDataUrl = event.target?.result as string;
+      try {
+        const compressed = await compressImage(rawDataUrl, 1280, 0.65);
+        setOdometerPhotoUrl(compressed);
+      } catch (err) {
+        setOdometerPhotoUrl(rawDataUrl);
+      } finally {
+        setIsCompressingOdometer(false);
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -218,13 +249,56 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
     try {
       const savedRecord = await saveRoutineSubmissionToSupabase(submission);
       onSaveSubmission(savedRecord);
-      onBackToHome();
+      setSuccessResult(savedRecord);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setErrorMsg('Ocurrió un error al guardar la rutina en Supabase.');
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  // Success Confirmation Modal / View
+  if (successResult) {
+    return (
+      <div className="max-w-[720px] mx-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-8 space-y-6 text-center animate-in fade-in zoom-in duration-200 my-8">
+        <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
+          <Check className="w-10 h-10 stroke-[3]" />
+        </div>
+        <div className="space-y-2">
+          <h2 className="text-2xl font-bold text-[#0F1B2A]">Informe enviado</h2>
+          <p className="text-sm text-[#5A6B7A] max-w-md mx-auto">
+            La rutina <span className="font-semibold text-slate-800">{routine.title}</span> para la placa <span className="font-mono font-bold text-[#0D2B4E]">{successResult.placa}</span> se guardó y el informe fue enviado por correo.
+          </p>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 text-left max-w-md mx-auto space-y-2 text-sm">
+          <div className="flex justify-between border-b border-slate-200 pb-2">
+            <span className="text-slate-500">ID Registro:</span>
+            <span className="font-mono font-bold text-slate-800">{successResult.id || 'N/A'}</span>
+          </div>
+          <div className="flex justify-between border-b border-slate-200 pb-2">
+            <span className="text-slate-500">Centro de Distribución:</span>
+            <span className="font-medium text-slate-800">{successResult.cd}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-500">Estado de Envío:</span>
+            <span className="font-semibold text-emerald-600">✓ Guardado & Correo en proceso</span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-center gap-3 pt-4">
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className="bg-[#0D2B4E] hover:bg-blue-900 text-white font-semibold px-8 py-3 rounded-xl text-sm transition-colors shadow"
+          >
+            Registrar otra rutina
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[720px] mx-auto pb-24">
@@ -392,7 +466,13 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
                 </div>
               </div>
 
-              {odometerPhotoUrl && (
+              {isCompressingOdometer && (
+                <div className="text-xs text-sky-600 flex items-center gap-2 animate-pulse font-medium py-1">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Comprimiendo imagen de odómetro...
+                </div>
+              )}
+
+              {odometerPhotoUrl && !isCompressingOdometer && (
                 <div className="relative rounded-xl overflow-hidden border border-slate-300 w-32 h-20 bg-slate-900 mt-2">
                   <img src={odometerPhotoUrl} alt="Odómetro" className="w-full h-full object-cover" />
                   <button
@@ -429,6 +509,7 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
                 {cat.items.map((item, itemIdx) => {
                   const resp = responses[item.id] || { status: 'OK', noveltyDescription: '', itemPhotoUrl: '' };
                   const isFrequencyInactive = item.activeFrequencies && !item.activeFrequencies.includes(frecuencia);
+                  const isItemCompressing = compressingItemIds[item.id];
 
                   return (
                     <div 
@@ -513,7 +594,13 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
                               </label>
                             </div>
 
-                            {resp.itemPhotoUrl && (
+                            {isItemCompressing && (
+                              <div className="text-[11px] text-sky-600 flex items-center gap-1.5 animate-pulse font-medium">
+                                <RefreshCw className="w-3 h-3 animate-spin" /> Comprimiendo foto...
+                              </div>
+                            )}
+
+                            {resp.itemPhotoUrl && !isItemCompressing && (
                               <div className="relative w-16 h-12 rounded-lg overflow-hidden border border-slate-300 mt-1">
                                 <img src={resp.itemPhotoUrl} alt="Evidencia ítem" className="w-full h-full object-cover" />
                                 <button
@@ -584,7 +671,7 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
           >
             {isSubmitting ? (
               <>
-                <RefreshCw className="w-5 h-5 animate-spin" /> Guardando en Supabase & Enviando Correo...
+                <RefreshCw className="w-5 h-5 animate-spin" /> Enviando informe...
               </>
             ) : (
               <>
