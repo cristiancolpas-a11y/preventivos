@@ -1,0 +1,6 @@
+{
+  "name": "flota-gerenciaBQ - Rutinas de Mantenimiento Preventivo",
+  "description": "Sistema de gestión y formularios para las 4 rutinas de mantenimiento preventivo de camiones con checklist, frecuencias, evidencias y firma digital.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
