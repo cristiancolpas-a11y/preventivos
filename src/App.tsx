@@ -5,10 +5,11 @@ import { Navbar } from './components/Navbar';
 import { RutinasPreventivasHome } from './components/RutinasPreventivasHome';
 import { RoutineForm } from './components/RoutineForm';
 import { HistoryModule } from './components/HistoryModule';
+import { SettingsModule } from './components/SettingsModule';
 import { fetchRoutineSubmissionsFromSupabase } from './services/supabaseService';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'home' | 'form' | 'history'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'form' | 'history' | 'settings'>('home');
   const [activeRoutineId, setActiveRoutineId] = useState<RoutineId>('rutina_1');
   const [submissions, setSubmissions] = useState<RoutineSubmission[]>([]);
 
@@ -74,6 +75,10 @@ export default function App() {
             submissions={submissions}
             onDeleteSubmission={handleDeleteSubmission}
           />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsModule />
         )}
       </main>
     </div>

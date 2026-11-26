@@ -1,5 +1,14 @@
 import { supabase } from './supabaseClient';
 import { RoutineSubmission } from '../types/rutinas';
+import { TALLERES_LIST } from '../data/rutinasData';
+
+export interface VehicleInfo {
+  id?: string;
+  placa: string;
+  cd?: string;
+  marca?: string;
+  modelo?: string;
+}
 
 // Helper to convert base64 data url to Blob
 function dataURLtoBlob(dataurl: string): Blob {
@@ -42,15 +51,118 @@ export async function uploadBase64ToSupabaseStorage(base64Data: string, pathPref
   }
 }
 
+// --- Talleres Management ---
+export async function fetchTalleres(): Promise<string[]> {
+  try {
+    const { data, error } = await supabase
+      .from('talleres')
+      .select('nombre')
+      .eq('activo', true)
+      .order('nombre', { ascending: true });
+
+    if (error || !data || data.length === 0) {
+      throw error || new Error('No talleres found');
+    }
+    return data.map((t: any) => t.nombre);
+  } catch (err) {
+    console.warn('Fallback to static TALLERES_LIST:', err);
+    return TALLERES_LIST;
+  }
+}
+
+export async function fetchTalleresRaw(): Promise<any[]> {
+  try {
+    const { data, error } = await supabase
+      .from('talleres')
+      .select('*')
+      .order('nombre', { ascending: true });
+    if (error) throw error;
+    return data || [];
+  } catch (err) {
+    return TALLERES_LIST.map((nombre, idx) => ({ id: String(idx), nombre, activo: true }));
+  }
+}
+
+export async function addTaller(nombre: string): Promise<void> {
+  const { error } = await supabase
+    .from('talleres')
+    .insert([{ nombre: nombre.trim().toUpperCase(), activo: true }]);
+  if (error) throw error;
+}
+
+export async function deleteTaller(id: string): Promise<void> {
+  const { error } = await supabase
+    .from('talleres')
+    .delete()
+    .eq('id', id);
+  if (error) throw error;
+}
+
+// --- Placas Management ---
+export async function fetchPlacasRaw(): Promise<any[]> {
+  try {
+    const { data, error } = await supabase
+      .from('placas')
+      .select('*')
+      .order('placa', { ascending: true });
+    if (error) throw error;
+    return data || [];
+  } catch (err) {
+    return [];
+  }
+}
+
+export async function fetchVehiclesFromSheet(): Promise<VehicleInfo[]> {
+  try {
+    const { data, error } = await supabase
+      .from('placas')
+      .select('*')
+      .eq('activo', true)
+      .order('placa', { ascending: true });
+
+    if (error || !data || data.length === 0) {
+      throw error || new Error('No placas found in Supabase');
+    }
+
+    return data.map((p: any) => ({
+      id: p.id,
+      placa: p.placa.toUpperCase(),
+      cd: p.cd || ''
+    }));
+  } catch (err) {
+    console.warn('Fallback vehicles list:', err);
+    return [
+      { placa: 'ABC123', cd: 'DC La Arenosa' },
+      { placa: 'XYZ789', cd: 'DC Galapa' },
+      { placa: 'DEF456', cd: 'DC La Arenosa' },
+      { placa: 'GHI012', cd: 'DC Galapa' }
+    ];
+  }
+}
+
+export async function addPlaca(placa: string, cd?: string): Promise<void> {
+  const { error } = await supabase
+    .from('placas')
+    .insert([{ placa: placa.trim().toUpperCase(), cd: cd || '', activo: true }]);
+  if (error) throw error;
+}
+
+export async function deletePlaca(id: string): Promise<void> {
+  const { error } = await supabase
+    .from('placas')
+    .delete()
+    .eq('id', id);
+  if (error) throw error;
+}
+
+// --- Submissions & PDF/Email ---
 export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmission): Promise<RoutineSubmission> {
   try {
-    // 1. Upload odometer photo to storage
     let kmFotoUrl = submission.odometerPhotoUrl;
     if (kmFotoUrl && kmFotoUrl.startsWith('data:')) {
       kmFotoUrl = await uploadBase64ToSupabaseStorage(kmFotoUrl, `odometer_${submission.placa}`);
     }
 
-    // 2. Upload per-item photos to storage
     const updatedResponses = { ...submission.responses };
     for (const itemId of Object.keys(updatedResponses)) {
       const resp = updatedResponses[itemId];
@@ -59,13 +171,11 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       }
     }
 
-    // 3. Upload signature to storage
     let firmaUrl = submission.signatureUrl;
     if (firmaUrl && firmaUrl.startsWith('data:')) {
       firmaUrl = await uploadBase64ToSupabaseStorage(firmaUrl, `signature_${submission.placa}`);
     }
 
-    // 4. Prepare row payload for 'rutinas_preventivas' table
     const rowPayload = {
       rutina_num: submission.routineNum,
       cd: submission.cd,
@@ -88,7 +198,6 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       .single();
 
     if (error) {
-      console.warn('Supabase insert warning, saving to localStorage fallback:', error.message);
       throw error;
     }
 
@@ -102,7 +211,6 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       correoEnviado: data?.correo_enviado || false
     };
 
-    // 5. Invoke Edge Function to send email report PDF to the three recipients
     try {
       await supabase.functions.invoke('enviar-rutina', {
         body: { 
@@ -114,7 +222,6 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
           ] 
         }
       });
-      // Mark correo_enviado = true
       await supabase
         .from('rutinas_preventivas')
         .update({ correo_enviado: true })
@@ -122,13 +229,12 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       
       savedRecord.correoEnviado = true;
     } catch (edgeErr) {
-      console.warn('Edge function email trigger warning (routine saved successfully):', edgeErr);
+      console.warn('Edge function email trigger warning:', edgeErr);
     }
 
     return savedRecord;
   } catch (err) {
-    console.warn('Using local storage fallback due to Supabase network/auth:', err);
-    // Local storage fallback
+    console.warn('Using local storage fallback:', err);
     const localKey = 'flota_gerenciaBQ_routine_submissions_v1';
     const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
     const fallbackRecord: RoutineSubmission = {
@@ -174,7 +280,6 @@ export async function fetchRoutineSubmissionsFromSupabase(): Promise<RoutineSubm
       syncedWithSheet: true
     }));
   } catch (err) {
-    console.warn('Fetching from localStorage fallback:', err);
     const localKey = 'flota_gerenciaBQ_routine_submissions_v1';
     return JSON.parse(localStorage.getItem(localKey) || '[]');
   }

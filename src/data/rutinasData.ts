@@ -30,6 +30,7 @@ export const TALLERES_LIST: string[] = [
   'NAVITRANS',
   'GLASS LAMINADO',
   'COUNTRY TRUCK',
+  'ELECTRONIC SYSTEM',
   'OTROS'
 ];
 

@@ -8,7 +8,7 @@ import {
   RoutineSubmission 
 } from '../types/rutinas';
 import { CD_LIST, FREQUENCIES, TALLERES_LIST } from '../data/rutinasData';
-import { fetchVehiclesFromSheet, VehicleInfo } from '../services/sheetService';
+import { fetchVehiclesFromSheet, VehicleInfo, fetchTalleres } from '../services/supabaseService';
 import { saveRoutineSubmissionToSupabase } from '../services/supabaseService';
 import { SignatureCanvas } from './SignatureCanvas';
 import { 
@@ -20,6 +20,7 @@ import {
   ArrowLeft, 
   RefreshCw,
   Camera,
+  Image as ImageIcon,
   Trash2
 } from 'lucide-react';
 
@@ -38,6 +39,7 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
   const [cd, setCd] = useState<CentroDistribucion>('DC La Arenosa');
   const [placa, setPlaca] = useState<string>('');
   const [frecuencia, setFrecuencia] = useState<FrecuenciaKm>('5.000 km');
+  const [talleresList, setTalleresList] = useState<string[]>(TALLERES_LIST);
   const [taller, setTaller] = useState<string>('AUTECO');
   const [tallerCustom, setTallerCustom] = useState<string>('');
   const [kilometraje, setKilometraje] = useState<number | ''>('');
@@ -59,10 +61,16 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Load fleet vehicles on mount
+  // Load fleet vehicles and talleres on mount
   useEffect(() => {
     fetchVehiclesFromSheet().then(vehicles => {
       setFleetVehicles(vehicles);
+    });
+    fetchTalleres().then(tList => {
+      if (tList && tList.length > 0) {
+        setTalleresList(tList);
+        setTaller(tList[0]);
+      }
     });
   }, []);
 
@@ -302,7 +310,7 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
                       className="px-4 py-2.5 hover:bg-blue-50 cursor-pointer flex items-center justify-between text-xs"
                     >
                       <span className="font-mono font-bold text-[#0D2B4E]">{v.placa}</span>
-                      <span className="text-slate-500">{v.marca} {v.modelo} {v.cd ? `(${v.cd})` : ''}</span>
+                      <span className="text-slate-500">{v.cd ? `(${v.cd})` : ''}</span>
                     </div>
                   ))}
                 </div>
@@ -341,7 +349,7 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
                 onChange={(e) => setTaller(e.target.value)}
                 className="w-full px-4 py-3 bg-slate-50 hover:bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-900 focus:ring-2 focus:ring-[#0D2B4E] focus:outline-none transition-colors"
               >
-                {TALLERES_LIST.map(t => (
+                {talleresList.map(t => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
@@ -356,37 +364,36 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
               )}
             </div>
 
-            {/* 5. Kilometraje actual + Foto obligatoria */}
+            {/* 5. Kilometraje actual + Foto obligatoria (Cámara o Galería) */}
             <div className="space-y-3 pt-2 border-t border-slate-100">
               <label className="block text-sm font-bold text-[#0F1B2A]">
                 5. Kilometraje Actual y Foto del Odómetro <span className="text-red-500">*</span>
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="number"
-                  value={kilometraje}
-                  onChange={(e) => setKilometraje(e.target.value === '' ? '' : Number(e.target.value))}
-                  placeholder="Ej. 85400"
-                  min={1}
-                  className="w-full px-4 py-3 bg-slate-50 hover:bg-white border border-slate-300 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:ring-2 focus:ring-[#0D2B4E] focus:outline-none"
-                />
+              <input
+                type="number"
+                value={kilometraje}
+                onChange={(e) => setKilometraje(e.target.value === '' ? '' : Number(e.target.value))}
+                placeholder="Ej. 85400"
+                min={1}
+                className="w-full px-4 py-3 bg-slate-50 hover:bg-white border border-slate-300 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:ring-2 focus:ring-[#0D2B4E] focus:outline-none"
+              />
 
-                <div>
-                  <label className="cursor-pointer inline-flex items-center justify-center gap-2 w-full bg-slate-100 hover:bg-blue-50 text-[#0D2B4E] border border-slate-300 hover:border-blue-300 text-xs font-semibold px-4 py-3 rounded-xl transition-all">
-                    <Camera className="w-4 h-4 text-[#0D2B4E]" />
-                    {odometerPhotoUrl ? 'Foto de Odómetro Adjunta ✓' : 'Tomar/Subir Foto Odómetro *'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleOdometerPhotoUpload}
-                      className="hidden"
-                    />
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-slate-600">Adjuntar foto del odómetro (Obligatorio):</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="cursor-pointer inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-blue-50 text-[#0D2B4E] border border-slate-300 hover:border-blue-300 text-xs font-semibold px-3 py-2.5 rounded-xl transition-all">
+                    <Camera className="w-4 h-4 text-[#0D2B4E]" /> Tomar foto
+                    <input type="file" accept="image/*" capture="environment" onChange={handleOdometerPhotoUpload} className="hidden" />
+                  </label>
+                  <label className="cursor-pointer inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-blue-50 text-[#0D2B4E] border border-slate-300 hover:border-blue-300 text-xs font-semibold px-3 py-2.5 rounded-xl transition-all">
+                    <ImageIcon className="w-4 h-4 text-[#0D2B4E]" /> Galería
+                    <input type="file" accept="image/*" onChange={handleOdometerPhotoUpload} className="hidden" />
                   </label>
                 </div>
               </div>
 
               {odometerPhotoUrl && (
-                <div className="relative rounded-xl overflow-hidden border border-slate-300 w-32 h-20 bg-slate-900">
+                <div className="relative rounded-xl overflow-hidden border border-slate-300 w-32 h-20 bg-slate-900 mt-2">
                   <img src={odometerPhotoUrl} alt="Odómetro" className="w-full h-full object-cover" />
                   <button
                     type="button"
@@ -491,28 +498,30 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
                           </button>
                         </div>
 
-                        {/* Per-item photo upload when OK */}
+                        {/* Per-item photo upload when OK (Camera or Gallery) */}
                         {resp.status === 'OK' && (
-                          <div className="pt-2 flex items-center gap-3">
-                            <label className="cursor-pointer inline-flex items-center gap-1.5 bg-slate-50 hover:bg-blue-50 text-[#0D2B4E] border border-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors">
-                              <Camera className="w-3.5 h-3.5 text-[#0D2B4E]" />
-                              {resp.itemPhotoUrl ? 'Foto de evidencia adjunta ✓' : 'Adjuntar foto de evidencia (opcional)'}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleItemPhotoUpload(item.id, e)}
-                                className="hidden"
-                              />
-                            </label>
+                          <div className="pt-2 space-y-2">
+                            <span className="text-xs font-semibold text-slate-600">Foto de evidencia (opcional):</span>
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="cursor-pointer inline-flex items-center justify-center gap-1.5 bg-slate-50 hover:bg-blue-50 text-[#0D2B4E] border border-slate-200 text-xs font-medium px-3 py-2 rounded-lg transition-colors">
+                                <Camera className="w-3.5 h-3.5 text-[#0D2B4E]" /> Tomar foto
+                                <input type="file" accept="image/*" capture="environment" onChange={(e) => handleItemPhotoUpload(item.id, e)} className="hidden" />
+                              </label>
+                              <label className="cursor-pointer inline-flex items-center justify-center gap-1.5 bg-slate-50 hover:bg-blue-50 text-[#0D2B4E] border border-slate-200 text-xs font-medium px-3 py-2 rounded-lg transition-colors">
+                                <ImageIcon className="w-3.5 h-3.5 text-[#0D2B4E]" /> Galería
+                                <input type="file" accept="image/*" onChange={(e) => handleItemPhotoUpload(item.id, e)} className="hidden" />
+                              </label>
+                            </div>
+
                             {resp.itemPhotoUrl && (
-                              <div className="relative w-12 h-9 rounded overflow-hidden border border-slate-300">
+                              <div className="relative w-16 h-12 rounded-lg overflow-hidden border border-slate-300 mt-1">
                                 <img src={resp.itemPhotoUrl} alt="Evidencia ítem" className="w-full h-full object-cover" />
                                 <button
                                   type="button"
                                   onClick={() => setResponses(prev => ({ ...prev, [item.id]: { ...prev[item.id], itemPhotoUrl: '' } }))}
                                   className="absolute top-0 right-0 bg-red-600 text-white p-0.5"
                                 >
-                                  <Trash2 className="w-2.5 h-2.5" />
+                                  <Trash2 className="w-3 h-3" />
                                 </button>
                               </div>
                             )}
