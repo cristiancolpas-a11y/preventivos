@@ -102,10 +102,17 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       correoEnviado: data?.correo_enviado || false
     };
 
-    // 5. Invoke Edge Function to send email report PDF
+    // 5. Invoke Edge Function to send email report PDF to the three recipients
     try {
       await supabase.functions.invoke('enviar-rutina', {
-        body: { record: savedRecord, recipient: 'mantenimiento@flota-gerenciaBQ.co' }
+        body: { 
+          record: savedRecord, 
+          recipients: [
+            'edgar.arrieta@ab-inbev.com',
+            'fernando.guzmanA-ext@ab-inbev.com',
+            'cristian.colpas@logisticos.co'
+          ] 
+        }
       });
       // Mark correo_enviado = true
       await supabase
