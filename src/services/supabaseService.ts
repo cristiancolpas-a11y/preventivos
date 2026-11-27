@@ -155,7 +155,7 @@ export async function deletePlaca(id: string): Promise<void> {
   if (error) throw error;
 }
 
-// --- Submissions & Parallel Uploads ---
+// --- Submissions & Parallel Uploads & Webhook Email Dispatch ---
 export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmission): Promise<RoutineSubmission> {
   try {
     // 1. Upload odometer photo, per-item photos, and signature IN PARALLEL using Promise.all
@@ -217,24 +217,17 @@ export async function saveRoutineSubmissionToSupabase(submission: RoutineSubmiss
       correoEnviado: data?.correo_enviado || false
     };
 
-    // 2. Non-blocking Edge Function email trigger (do not block user success response)
-    supabase.functions.invoke('enviar-rutina', {
-      body: { 
-        record: savedRecord, 
-        recipients: [
-          'edgar.arrieta@ab-inbev.com',
-          'fernando.guzmanA-ext@ab-inbev.com',
-          'cristian.colpas@logisticos.co'
-        ] 
-      }
-    }).then(async () => {
-      await supabase
-        .from('rutinas_preventivas')
-        .update({ correo_enviado: true })
-        .eq('id', data.id);
-    }).catch(edgeErr => {
-      console.warn('Edge function email trigger background warning:', edgeErr);
-    });
+    // 2. Fire-and-forget Webhook call to Apps Script / Edge Function email trigger
+    const dispararCorreo = (id: string) => {
+      const url = import.meta.env.VITE_WEBHOOK_CORREO_URL;
+      if (!url) return;
+      fetch(`${url}?id=${encodeURIComponent(id)}`, { method: 'GET', mode: 'no-cors' })
+        .catch(() => { /* si falla, el disparador de respaldo lo reenvía */ });
+    };
+
+    if (savedRecord.id) {
+      dispararCorreo(savedRecord.id);
+    }
 
     return savedRecord;
   } catch (err) {
@@ -279,12 +272,12 @@ export async function fetchRoutineSubmissionsFromSupabase(): Promise<RoutineSubm
       fecha: row.creado_en,
       responses: row.respuestas || {},
       signatureUrl: row.firma_url,
-      pdfUrl: row.pdf_url,
+      pdf_url: row.pdf_url,
       correoEnviado: row.correo_enviado,
       syncedWithSheet: true
     }));
   } catch (err) {
     const localKey = 'flota_gerenciaBQ_routine_submissions_v1';
-    return JSON.parse(localStorage.getItem(localKey) || 'JSON parse error');
+    return JSON.parse(localStorage.getItem(localKey) || '[]');
   }
 }
