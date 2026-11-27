@@ -330,9 +330,6 @@ export const RoutineForm: React.FC<RoutineFormProps> = ({
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0F1B2A] tracking-tight">
               {routine.subtitle}
             </h1>
-            <p className="text-xs sm:text-sm text-[#5A6B7A] leading-relaxed">
-              {routine.description}
-            </p>
             <p className="text-[11px] text-red-600 font-medium pt-1">* Indica que la pregunta es obligatoria</p>
           </div>
 
